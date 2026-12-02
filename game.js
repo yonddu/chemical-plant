@@ -13,7 +13,7 @@ const targetConcentration = 0.20;
 const concentrationTolerance = 0.02;
 const explosionMargin = 0.10;
 const explosionDuration = 1.1;
-const bankNames = ["전처리", "최종 공급"];
+const minimumPassingFilters = [2, 1];
 const bankNodes = all(".bank");
 const roofCanvas = $("#roofArt");
 const prepCanvas = $("#plantArt");
@@ -251,7 +251,7 @@ replacement.addEventListener("click", () => {
   if (state.outcome) return;
   closeValvePanel();
   state.replaceTool = !state.replaceTool;
-  if (state.replaceTool) tip("예비 라인을 먼저 열고, 양쪽 밸브를 닫은 필터를 누르세요.");
+  if (state.replaceTool) tip("필요한 통기 라인을 확보하고, 양쪽 밸브를 닫은 필터를 누르세요.");
 });
 $("#help").addEventListener("click", () => { closeValvePanel(); instructions.showModal(); });
 $("#closeHelp").addEventListener("click", () => instructions.close());
@@ -387,13 +387,12 @@ function simulate(dt) {
   if (checkTankExplosion() || updateFlooding(volumes, dt)) return;
   advanceYard(dt, toField);
 
-  const unsafeBank = state.banks.findIndex((bank) => bank.started && bank.filters.filter(isPassing).length < 2);
-  if (unsafeBank >= 0) {
-    finish("lost", bankNames[unsafeBank] + " 필터 통기 라인이 2개 미만입니다. 예비 라인을 먼저 여세요.");
+  if (prefilter.started && prefilter.filters.filter(isPassing).length < minimumPassingFilters[0]) {
+    finish("lost", "전처리 필터 통기 라인이 2개 미만입니다. 예비 라인을 먼저 여세요.");
     return;
   }
   if (!final.started) return;
-  if (toField === 0) {
+  if (toField === 0 && final.filters.some(isPassing)) {
     finish("lost", "현장 공급 유량이 끊겼습니다.");
     return;
   }
@@ -458,9 +457,7 @@ function guideForCurrentState() {
     { target: valveButtons[3], title: "V04로 전처리 필터 통과시키기", hint: "2차 탱크 아래 V04를 75% 정도 열어 혼합 탱크 수위를 15%까지 채우세요.", done: () => state.openings[3] >= 0.45 && state.contents[2] >= capacities[2] * 0.15 },
     { ...purple, done: () => purpleReady },
     { target: valveButtons[5], title: "V06으로 현장 공급 시작", hint: "혼합 탱크 아래 V06을 50% 정도 열면 공장과 탱크로리 출하장이 가동됩니다.", done: () => state.flow[5] >= minimumFlow },
-    filterGuideStep(2, "inlet", true, "예비 필터 B3 투입 · 입구"),
-    filterGuideStep(2, "outlet", true, "예비 필터 B3 투입 · 출구"),
-    { target: filterGuideRows[0].filter, title: "B1 막힘 상태 보기", hint: `막힘 ${pct(filter.clog)} · 15%가 되면 B1을 교체합니다. B2와 B3 양쪽 밸브는 열린 채로 두세요.`, done: () => filter.clog >= 0.15 || filter.serviced },
+    { target: filterGuideRows[0].filter, title: "B1 막힘 상태 보기", hint: `막힘 ${pct(filter.clog)} · 15%가 되면 B1을 교체합니다. B1을 닫기 전에 B2나 B3 중 한 라인이 통기 중인지 확인하세요.`, done: () => filter.clog >= 0.15 || filter.serviced },
     filterGuideStep(0, "inlet", false, "사용 중인 B1 격리 · 입구"),
     filterGuideStep(0, "outlet", false, "사용 중인 B1 격리 · 출구"),
     { target: replacement, title: "필터 교체 도구 선택", hint: "B1의 입구와 출구가 모두 닫혔습니다. 상단의 필터 교체 버튼을 누르세요.", done: () => state.replaceTool || filter.serviced },
@@ -539,8 +536,9 @@ function updateUI() {
   state.banks.forEach((bank, i) => {
     const view = bankUI[i];
     const active = bank.filters.filter(isPassing).length;
-    setText(view.count, `통기 ${active}/3 · 최소 2개`);
-    view.count.classList.toggle("alarm", active < 2);
+    const minimum = minimumPassingFilters[i];
+    setText(view.count, `통기 ${active}/3 · 최소 ${minimum}개`);
+    view.count.classList.toggle("alarm", active < minimum);
     bank.filters.forEach((filter, j) => {
       const row = view.rows[j];
       setText(row.inlet.firstElementChild, "입구 " + valveStatus(filter.inlet));
@@ -554,6 +552,7 @@ function updateUI() {
     });
   });
   const [prep, final] = state.banks;
+  const fieldBlocked = !final.filters.some(isPassing);
   let title;
   if (state.outcome) {
     title = state.outcome === "won" ? "현장 공급 성공" : "게임오버";
@@ -573,17 +572,19 @@ function updateUI() {
     }
   } else if (final.started) {
     const stableFlow = state.flow[5] >= minimumFlow;
-    title = stableFlow ? "현장 공급 중" : "현장 공급량 부족";
+    title = fieldBlocked ? "현장 공급 중단" : stableFlow ? "현장 공급 중" : "현장 공급량 부족";
   } else if (prep.started) title = "혼합 탱크 채우기";
   else if (state.primed) title = "2차 탱크 이송 중";
   else title = "1차 탱크 준비";
   const guide = renderGuide();
   const progress = state.supplyTime > 0 ? ` · ${Math.floor(state.supplyTime)}/${goalTime}초` : "";
   setText(missionTitle, guide?.step ? `운전 실습 ${guide.step}` : title + progress);
-  missionHint.hidden = state.outcome || state.time >= state.tipUntil;
-  if (!missionHint.hidden) setText(missionHint, state.tip);
+  missionHint.hidden = Boolean(state.outcome) || (!fieldBlocked && state.time >= state.tipUntil);
+  if (!missionHint.hidden) {
+    setText(missionHint, fieldBlocked ? "경고 · 1층 통기 라인이 없습니다. 필터 하나의 입구와 출구를 열어 현장 공급을 재개하세요." : state.tip);
+  }
   updateValvePanel();
-  setText(online, lesson.open ? "일시 정지" : state.outcome === "lost" ? "운전 종료" : final.started ? "현장 공급 중" : state.flow.some((value) => value > 0) ? "라인 운전 중" : "운전 대기");
+  setText(online, lesson.open ? "일시 정지" : state.outcome === "lost" ? "운전 종료" : fieldBlocked ? "1층 통기 경고" : final.started ? "현장 공급 중" : state.flow.some((value) => value > 0) ? "라인 운전 중" : "운전 대기");
 }
 
 const teal = { shadow: "#227d77", body: "#2b9b8d", light: "#6ef1cb" };
