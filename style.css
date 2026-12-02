@@ -223,3 +223,19 @@ dialog{background:#533d4f;border-color:#c19774}.primary{background:#f3c890;color
 
 .tower .plant-head.flood-alert { border-top-color: #d27065; }
 .tower .plant-head.flood-alert > span { color: #ffd0ae; font-weight: 800; }
+
+.operation-notice {
+  padding: 7px 10px;
+  border-inline-start: 3px solid var(--amber);
+  background: #4b303a;
+  color: #ffe2af;
+  font-size: .83rem;
+  line-height: 1.45;
+}
+.filter-notice ol { margin: 4px 0 0; padding-inline-start: 1.3em; }
+.filter-notice li + li { margin-block-start: 2px; }
+.filter-unit.replacement-due span {
+  color: #fff0c8;
+  background: #6d3840;
+  border-color: #ffbc76;
+}

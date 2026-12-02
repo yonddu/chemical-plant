@@ -14,6 +14,7 @@ const concentrationTolerance = 0.05;
 const explosionMargin = 0.10;
 const explosionDuration = 1.1;
 const minimumPassingFilters = [2, 1];
+const filterReplacementThreshold = 0.5;
 const bankNodes = all(".bank");
 const roofCanvas = $("#roofArt");
 const prepCanvas = $("#plantArt");
@@ -179,6 +180,15 @@ function mixtureConcentration() {
 function isTargetConcentration(fraction, target) {
   return Math.abs(fraction - target) <= concentrationTolerance + Number.EPSILON;
 }
+function updateConcentrationNotice(notice, volume, current, target, valve, range) {
+  if (!notice) return;
+  const needsAdjustment = !state.outcome && volume > 0 && !isTargetConcentration(current, target);
+  notice.hidden = !needsAdjustment;
+  if (needsAdjustment) {
+    const adjustment = current < target ? `농도가 낮습니다. ${valve} 밸브를 더 여세요.` : `농도가 높습니다. ${valve} 개도를 줄이세요.`;
+    setText(notice, `정상 제품 범위 ${range} · ${adjustment}`);
+  }
+}
 function isPassing(filter) {
   return filter.inlet && filter.outlet && filter.clog < 1;
 }
@@ -225,7 +235,13 @@ function makeBankControls(root, bankIndex) {
     filter.addEventListener("click", () => replaceFilter(bankIndex, index));
     return { id, inlet, outlet, filter };
   });
-  return { rows, count: root.querySelector(".bank-count"), canvas: scene.querySelector("canvas") };
+  return {
+    rows,
+    count: root.querySelector(".bank-count"),
+    replacementNotice: root.querySelector(".filter-notice"),
+    replacementNoticeTitle: root.querySelector(".filter-notice-title"),
+    canvas: scene.querySelector("canvas")
+  };
 }
 function place(element, x, y) {
   element.style.setProperty("--x", x / 480 * 100);
@@ -528,6 +544,8 @@ function renderGuide() {
   }
   return activeGuide;
 }
+const secondConcentrationNotice = $("#secondConcentrationNotice");
+const mixConcentrationNotice = $("#mixConcentrationNotice");
 function updateUI() {
   state.contents.forEach((value, i) => {
     const level = value >= capacities[i] ? "100%" : `${Math.min(99, Math.round(value / capacities[i] * 100))}%`;
@@ -549,6 +567,8 @@ function updateUI() {
   concentrationValue.parentElement.classList.toggle("on-target", mixOnTarget);
   setText(secondConcentrationValue, state.contents[1] > 0 ? (secondConcentration() * 100).toFixed(1) + "%" : "—");
   secondConcentrationValue.parentElement.classList.toggle("on-target", secondOnTarget);
+  updateConcentrationNotice(secondConcentrationNotice, state.contents[1], secondConcentration(), secondTarget, "V03", "25~35%");
+  updateConcentrationNotice(mixConcentrationNotice, state.contents[2], mixtureConcentration(), targetConcentration, "V05", "15~25%");
   [0, state.flow[1], state.flow[3], state.flow[3], state.flow[5]].forEach((flow, i) => {
     const color = i === 4 ? mixPalette().shadow : i >= 2 ? secondPalette().shadow : teal.shadow;
     floorBeams[i].style.setProperty("--shaft", flow > 0 ? color : "#51444d");
@@ -561,17 +581,28 @@ function updateUI() {
     const minimum = minimumPassingFilters[i];
     setText(view.count, `통기 ${active}/3 · 최소 ${minimum}개`);
     view.count.classList.toggle("alarm", active < minimum);
+    const dueFilters = [];
     bank.filters.forEach((filter, j) => {
       const row = view.rows[j];
       setText(row.inlet.firstElementChild, "입구 " + valveStatus(filter.inlet));
       setText(row.outlet.firstElementChild, "출구 " + valveStatus(filter.outlet));
       row.inlet.classList.toggle("passing", filter.inlet > 0);
       row.outlet.classList.toggle("passing", filter.outlet > 0);
-      setText(row.filter.firstElementChild, row.id + " · " + pct(filter.clog));
+      const clogPercent = Math.floor(filter.clog * 100);
+      const replacementDue = filter.clog >= filterReplacementThreshold;
+      setText(row.filter.firstElementChild, `${row.id} · ${clogPercent}%`);
+      row.filter.classList.toggle("replacement-due", replacementDue);
+      if (replacementDue) dueFilters.push(row.id);
       row.filter.dataset.isolated = String(!filter.inlet && !filter.outlet);
       row.filter.classList.toggle("worn", filter.clog >= 0.35);
       row.filter.classList.toggle("replaced", filter.flash > state.time);
     });
+    if (view.replacementNotice) {
+      view.replacementNotice.hidden = Boolean(state.outcome) || dueFilters.length === 0;
+      if (!view.replacementNotice.hidden) {
+        setText(view.replacementNoticeTitle, `교체 필요 · ${dueFilters.join(", ")} 막힘 50% 이상`);
+      }
+    }
   });
   updateProductDisplay();
   const [prep, final] = state.banks;
@@ -614,6 +645,7 @@ const productPanel = $("#productPanel");
 const productReading = $("#productReading");
 const productTotal = $("#productTotal");
 const productStatus = $("#productStatus");
+const productConcentrationNotice = $("#productConcentrationNotice");
 function updateProductDisplay() {
   if (!productPanel) return;
   const yard = state.yard;
@@ -626,6 +658,9 @@ function updateProductDisplay() {
     yard.diverter > 0 ? "제품 라인으로 복귀 중" :
     yard.productFlow > 0 ? "제품 탱크로 이송 중" : "공급 대기");
   productPanel.classList.toggle("rejecting", rejecting);
+  if (productConcentrationNotice) {
+    productConcentrationNotice.hidden = Boolean(state.outcome) || state.flow[5] <= 0 || yard.qualified > 0;
+  }
 }
 
 const teal = { shadow: "#227d77", body: "#2b9b8d", light: "#6ef1cb" };
