@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c1517">
+<title>화학공장</title>
+<meta name="description" content="밸브와 병렬 필터를 제어하는 도트픽셀 공정 미니게임">
+<link rel="stylesheet" href="style.css">
+<script src="game.js" defer></script>
+</head>
+<body>
+<main class="console">
+<div class="control-deck">
+<header class="mast">
+  <div class="brand"><div class="emblem" aria-hidden="true">◆</div><div><h1>화학공장</h1></div></div>
+  <div class="header-actions"><button id="replacement" class="tool" aria-pressed="false"><i class="cartridge" aria-hidden="true"></i>필터 교체</button><button id="help" class="quiet" aria-label="조작 방법">?</button><button id="reset" class="quiet" aria-label="다시 시작">↻</button></div>
+</header>
+<section class="mission" aria-label="현재 임무">
+  <div><strong id="missionTitle">1차 탱크에 용액 채우기</strong><p id="missionHint" hidden></p></div>
+  <div class="mission-actions"><span id="online" class="online">운전 대기</span><div class="guide-actions" id="guideActions" hidden><button id="showGuideTarget" type="button">단계 다시 보기</button><button id="skipGuide" type="button">실습 종료</button></div></div>
+</section>
+</div>
+<div class="tower">
+<canvas id="roofArt" class="factory-roof" width="480" height="61" aria-hidden="true"></canvas>
+<section class="plant" aria-label="5층 1차 탱크">
+  <div class="plant-head"><h2><span class="floor">5F</span> 1차 탱크</h2><span>밸브를 눌러 개도 조절</span></div>
+  <div class="scene scene-inlet">
+    <canvas id="plantArt" width="480" height="109" aria-hidden="true"></canvas>
+    <span class="tank-label" style="--x:50;--y:52">1차 탱크 <strong id="level1">0%</strong></span>
+    <button class="hot valve" style="--x:27.5;--y:15.6" data-valve="0" aria-label="V01 용액 유입 밸브"><span>V01 <b data-opening="0"></b></span></button>
+    <button class="hot valve" style="--x:50;--y:85.3" data-valve="1" aria-label="V02 탱크 이송 밸브"><span>V02 <b data-opening="1"></b></span></button>
+  </div>
+</section>
+<section class="plant" aria-label="4층 2차 탱크">
+  <div class="plant-head"><h2><span class="floor">4F</span> 2차 탱크</h2><span>밸브를 눌러 개도 조절</span></div>
+  <div class="scene scene-additive scene-red">
+    <canvas id="secondArt" width="480" height="115" aria-hidden="true"></canvas>
+    <span class="tank-label" style="--x:50;--y:50">2차 탱크 <strong id="level2">0%</strong></span>
+    <div class="concentration concentration-red" aria-label="2차 탱크 농도"><span>현재 농도</span><strong id="secondConcentration">—</strong><small>목표 30%</small></div>
+    <span class="pipe-label red-text" style="--x:90;--y:7">빨간 용액</span>
+    <button class="hot valve" style="--x:77.3;--y:17.4" data-valve="2" aria-label="V03 빨간 용액 유입 밸브"><span>V03 <b data-opening="2"></b></span></button>
+    <button class="hot valve" style="--x:50;--y:87" data-valve="3" aria-label="V04 전처리 이송 밸브"><span>V04 <b data-opening="3"></b></span></button>
+  </div>
+</section>
+<section class="plant bank" data-bank="0" aria-label="3층 전처리 필터">
+  <div class="plant-head"><h2><span class="floor">3F</span> 전처리 필터</h2><span class="bank-count"></span></div>
+  <div class="scene manifold"><canvas width="480" height="116" aria-hidden="true"></canvas></div>
+</section>
+<section class="plant" aria-label="2층 혼합 탱크">
+  <div class="plant-head"><h2><span class="floor">2F</span> 혼합 탱크</h2><span>밸브를 눌러 개도 조절</span></div>
+  <div class="scene scene-additive">
+    <canvas id="mixArt" width="480" height="115" aria-hidden="true"></canvas>
+    <span class="tank-label" style="--x:50;--y:50">혼합 탱크 <strong id="level3">0%</strong></span>
+    <div class="concentration" aria-label="혼합 탱크 농도"><span>현재 농도</span><strong id="concentration">—</strong><small>목표 20%</small></div>
+    <span class="pipe-label purple-text" style="--x:90;--y:7">보라 용액</span>
+    <button class="hot valve" style="--x:77.3;--y:17.4" data-valve="4" aria-label="V05 보라 용액 유입 밸브"><span>V05 <b data-opening="4"></b></span></button>
+    <button class="hot valve" style="--x:50;--y:87" data-valve="5" aria-label="V06 최종 공급 밸브"><span>V06 <b data-opening="5"></b></span></button>
+  </div>
+</section>
+<section class="plant bank" data-bank="1" aria-label="1층 최종 공급 필터">
+  <div class="plant-head"><h2><span class="floor">1F</span> 최종 공급 필터</h2><span class="bank-count"></span></div>
+  <div class="scene manifold"><canvas width="480" height="116" aria-hidden="true"></canvas></div>
+</section>
+<section class="yard" aria-label="공장과 탱크로리 출하장">
+  <canvas id="yardArt" width="480" height="115" aria-hidden="true"></canvas>
+</section>
+</div>
+<section id="valvePanel" class="valve-panel" role="dialog" aria-labelledby="valveTitle" hidden>
+  <div class="valve-panel-head"><h2 id="valveTitle">밸브 개도</h2><button id="closeValve" class="quiet" aria-label="개도 창 닫기">×</button></div>
+  <div class="valve-values"><label for="valveRange">현재 개도 <strong id="liveOpening">0%</strong></label></div>
+  <p id="valveGuideHint" class="valve-guide-hint" hidden></p>
+  <div class="valve-adjuster">
+    <input id="valveRange" type="range" min="0" max="100" step="1" value="0">
+    <div class="valve-scale"><span>닫힘</span><span>열림</span></div>
+  </div>
+</section>
+<dialog id="startGuide" class="start-guide" aria-labelledby="startGuideTitle">
+  <h2 id="startGuideTitle">화학공장 운전 실습</h2>
+  <p>단계마다 게임이 잠시 멈춥니다. 할 일을 확인한 뒤 강조된 밸브와 필터를 직접 조작하세요.</p>
+  <form method="dialog"><button class="quiet free-start" value="free">바로 플레이</button><button class="primary" value="guide" autofocus>튜토리얼 시작</button></form>
+</dialog>
+<dialog id="lesson" class="start-guide lesson" aria-labelledby="lessonTitle">
+  <div class="lesson-status"><span id="lessonStep"></span><span>일시 정지</span></div>
+  <h2 id="lessonTitle"></h2>
+  <p id="lessonHint"></p>
+  <form method="dialog"><button class="primary" id="lessonResume" autofocus>조작하기</button></form>
+</dialog>
+<dialog id="instructions"><button class="quiet close" id="closeHelp" aria-label="도움말 닫기">×</button><h2>수동 운전 방법</h2><ol>
+  <li>탱크 밸브를 누르면 개도 조작창이 열립니다. 슬라이더를 오른쪽으로 밀면 열리고 왼쪽으로 밀면 닫힙니다. 키보드는 ←/→로 조절합니다.</li>
+  <li>V01로 1차 탱크를 채우고 V02로 2차에 이송하세요. V03 빨간 용액으로 2차 탱크 농도를 30%에 맞추세요. V04를 열면 전처리 필터를 거쳐 혼합 탱크로 들어옵니다. V05 보라 용액으로 혼합 농도를 20%에 맞추고 V06으로 현장 공급을 시작하세요.</li>
+  <li>필터 입구·출구를 누른 뒤 슬라이더를 왼쪽으로 살짝 밀면 완전히 닫히고, 오른쪽으로 밀면 완전히 열립니다. 교체 전에는 예비 필터의 양쪽을 먼저 열어 통기 라인을 확보하세요.</li>
+  <li>교체할 필터의 앞뒤 밸브가 모두 닫힘으로 표시되면, 상단의 필터 교체 도구를 선택한 뒤 해당 필터를 누르세요. 교체 후 앞뒤 밸브를 모두 열면 다시 통기됩니다.</li>
+  <li>탱크 수위가 100%로 10초 연속 유지되면 침수로 게임오버입니다. 그 전에 유입을 줄이거나 배출을 늘리세요.</li>
+  <li>2차 탱크 농도가 40%를 넘거나 혼합 탱크 농도가 30%를 넘으면 해당 탱크가 폭발합니다.</li>
+  <li>운전이 시작된 필터 구간은 통기 라인이 2개 미만이면 게임오버입니다. 현장 공급을 시작한 뒤 흐름이 완전히 끊기면 게임오버입니다. 유량이 부족하면 V06을 조절해 정상 공급을 맞추세요.</li>
+  <li>사용 중이던 최종 필터를 교체해 다시 열고, 2차 탱크 농도 28~32%, 혼합 탱크 농도 18~22%와 정상 공급을 12초 유지하면 완료됩니다.</li>
+</ol><button id="confirmHelp" class="primary">운전으로 돌아가기</button></dialog>
+<dialog id="result"><div class="result-panel"><strong id="resultTitle"></strong><p id="resultCause"></p><button id="retry" class="primary">다시 시작</button></div></dialog>
+</main>
+</body>
+</html>
