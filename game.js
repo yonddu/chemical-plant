@@ -610,21 +610,22 @@ function updateUI() {
   setText(online, lesson.open ? "일시 정지" : state.outcome === "lost" ? "운전 종료" : fieldBlocked ? "1층 통기 경고" : final.started ? "현장 공급 중" : state.flow.some((value) => value > 0) ? "라인 운전 중" : "운전 대기");
 }
 
+const productPanel = $("#productPanel");
 const productReading = $("#productReading");
 const productTotal = $("#productTotal");
 const productStatus = $("#productStatus");
 function updateProductDisplay() {
+  if (!productPanel) return;
   const yard = state.yard;
-  const route = $("#productPanel");
   const stopped = state.outcome === "lost";
   const rejecting = !stopped && (yard.pendingWaste > 0 || yard.wasteFlow > 0);
   setText(productReading, `${(stopped ? 0 : yard.qualified).toFixed(1)} L/s`);
   setText(productTotal, `${yard.production.toFixed(1)} L`);
   setText(productStatus, stopped ? "운전 종료" :
-    rejecting ? (yard.wasteFlow > 0 ? "폐기통으로 배출 중" : "작업자가 폐기 밸브로 이동 중") :
+    rejecting ? (yard.wasteFlow > 0 ? "폐기통으로 배출 중" : yard.worker === 1 ? "폐기 밸브 전환 중" : "작업자가 폐기 밸브로 이동 중") :
     yard.diverter > 0 ? "제품 라인으로 복귀 중" :
     yard.productFlow > 0 ? "제품 탱크로 이송 중" : "공급 대기");
-  route.classList.toggle("rejecting", rejecting);
+  productPanel.classList.toggle("rejecting", rejecting);
 }
 
 const teal = { shadow: "#227d77", body: "#2b9b8d", light: "#6ef1cb" };
