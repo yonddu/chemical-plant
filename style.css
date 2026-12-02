@@ -116,6 +116,20 @@ dialog{background:#533d4f;border-color:#c19774}.primary{background:#f3c890;color
   background: #8d6b7e;
 }
 .yard canvas { width: 100%; height: auto; }
+.product-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 12px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border-block: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .8rem;
+}
+.product-panel strong { color: var(--mint); font: 750 .9rem var(--mono); }
+.product-panel.rejecting #productStatus { color: var(--amber); }
 
 .tower {
   --pier-width: clamp(8px, 1.25vw, 17px);

@@ -10,7 +10,7 @@ const minimumFlow = 3;
 const goalTime = 12;
 const secondTarget = 0.30;
 const targetConcentration = 0.20;
-const concentrationTolerance = 0.02;
+const concentrationTolerance = 0.05;
 const explosionMargin = 0.10;
 const explosionDuration = 1.1;
 const minimumPassingFilters = [2, 1];
@@ -58,7 +58,11 @@ function reset() {
     primed: false, mixReady: false, supplyTime: 0,
     replaceTool: false, tip: "", tipUntil: 0, outcome: "", cause: "", explosion: null, floodFailure: null,
     floods: capacities.map(() => ({ depth: 0, fullTime: 0, response: 0, clearing: 0, spilling: false })),
-    yard: { phase: "idle", clock: 0, stock: 0, load: 0, x: 535, pause: 0, loading: 0 }
+    yard: {
+      phase: "idle", clock: 0, stock: 0, load: 0, x: 535, pause: 0, loading: 0,
+      qualified: 0, production: 0, productFlow: 0, wasteFlow: 0, wasteVolume: 0,
+      pendingProduct: 0, pendingWaste: 0, worker: 0, diverter: 0
+    }
   };
   if (result.open) result.close();
   updateUI();
@@ -299,10 +303,27 @@ function checkTankExplosion() {
   finish("lost", `${overloaded.name} 농도가 ${pct(overloaded.target + explosionMargin)}를 초과해 폭발했습니다.`);
   return true;
 }
-function advanceYard(dt, supply) {
+function advanceYard(dt, supply, qualified) {
   const yard = state.yard;
   yard.clock += dt;
-  yard.stock += supply * dt * 0.8;
+  yard.qualified = qualified ? supply : 0;
+  yard.pendingProduct += yard.qualified * dt;
+  yard.pendingWaste += (supply - yard.qualified) * dt;
+
+  const needsWasteRoute = yard.pendingWaste > 0;
+  yard.worker = clamp(yard.worker + (needsWasteRoute || yard.diverter > 0 ? 1 : -1) * dt * 1.8);
+  if (yard.worker === 1) {
+    yard.diverter = clamp(yard.diverter + (needsWasteRoute ? 1 : -1) * dt * 2.7);
+  }
+  const loadIntoStorage = yard.diverter === 0 ? Math.min(yard.pendingProduct, 18 * dt) : 0;
+  const drainToWaste = yard.diverter === 1 ? Math.min(yard.pendingWaste, 26 * dt) : 0;
+  yard.pendingProduct -= loadIntoStorage;
+  yard.pendingWaste -= drainToWaste;
+  yard.stock += loadIntoStorage;
+  yard.production += loadIntoStorage;
+  yard.wasteVolume += drainToWaste;
+  yard.productFlow = loadIntoStorage / dt;
+  yard.wasteFlow = drainToWaste / dt;
   yard.loading = 0;
   switch (yard.phase) {
     case "idle":
@@ -329,7 +350,7 @@ function advanceYard(dt, supply) {
       break;
     case "gap":
       yard.pause -= dt;
-      if (yard.pause <= 0 && (supply > 0 || yard.stock >= tankerCapacity)) {
+      if (yard.pause <= 0 && (yard.productFlow > 0 || yard.stock >= tankerCapacity)) {
         yard.x = 535;
         yard.load = 0;
         yard.phase = "arrive";
@@ -371,6 +392,8 @@ function simulate(dt) {
   const toMix = runBank(prefilter, d, v2, capacities[1], dt);
   const additive = e * 7.2;
   const toField = runBank(final, f, v3, capacities[2], dt);
+  const qualified = isTargetConcentration(secondConcentration(), secondTarget) &&
+    isTargetConcentration(mixtureConcentration(), targetConcentration);
   state.flow = [inlet, transfer, redFeed, toMix, additive, toField];
   const secondVolume = v2 + (transfer + redFeed - toMix) * dt;
   const mixVolume = v3 + (toMix + additive - toField) * dt;
@@ -385,7 +408,7 @@ function simulate(dt) {
   state.contents = volumes.map((volume, i) => clamp(volume, 0, capacities[i]));
   state.mixReady ||= v3 >= capacities[2] * 0.25;
   if (checkTankExplosion() || updateFlooding(volumes, dt)) return;
-  advanceYard(dt, toField);
+  advanceYard(dt, toField, qualified);
 
   if (prefilter.started && prefilter.filters.filter(isPassing).length < minimumPassingFilters[0]) {
     finish("lost", "전처리 필터 통기 라인이 2개 미만입니다. 예비 라인을 먼저 여세요.");
@@ -396,8 +419,7 @@ function simulate(dt) {
     finish("lost", "현장 공급 유량이 끊겼습니다.");
     return;
   }
-  if (toField >= minimumFlow && isTargetConcentration(secondConcentration(), secondTarget) &&
-      isTargetConcentration(mixtureConcentration(), targetConcentration) && final.filters.some((filter) => filter.serviced && isPassing(filter))) {
+  if (qualified && state.yard.productFlow >= minimumFlow && final.filters.some((filter) => filter.serviced && isPassing(filter))) {
     state.supplyTime = Math.min(goalTime, state.supplyTime + dt);
     if (state.supplyTime === goalTime) finish("won", "최종 필터 교체 후 2차·혼합 탱크의 목표 농도와 현장 공급을 12초 동안 유지했습니다.");
   } else state.supplyTime = 0;
@@ -551,6 +573,7 @@ function updateUI() {
       row.filter.classList.toggle("replaced", filter.flash > state.time);
     });
   });
+  updateProductDisplay();
   const [prep, final] = state.banks;
   const fieldBlocked = !final.filters.some(isPassing);
   let title;
@@ -585,6 +608,23 @@ function updateUI() {
   }
   updateValvePanel();
   setText(online, lesson.open ? "일시 정지" : state.outcome === "lost" ? "운전 종료" : fieldBlocked ? "1층 통기 경고" : final.started ? "현장 공급 중" : state.flow.some((value) => value > 0) ? "라인 운전 중" : "운전 대기");
+}
+
+const productReading = $("#productReading");
+const productTotal = $("#productTotal");
+const productStatus = $("#productStatus");
+function updateProductDisplay() {
+  const yard = state.yard;
+  const route = $("#productPanel");
+  const stopped = state.outcome === "lost";
+  const rejecting = !stopped && (yard.pendingWaste > 0 || yard.wasteFlow > 0);
+  setText(productReading, `${(stopped ? 0 : yard.qualified).toFixed(1)} L/s`);
+  setText(productTotal, `${yard.production.toFixed(1)} L`);
+  setText(productStatus, stopped ? "운전 종료" :
+    rejecting ? (yard.wasteFlow > 0 ? "폐기통으로 배출 중" : "작업자가 폐기 밸브로 이동 중") :
+    yard.diverter > 0 ? "제품 라인으로 복귀 중" :
+    yard.productFlow > 0 ? "제품 탱크로 이송 중" : "공급 대기");
+  route.classList.toggle("rejecting", rejecting);
 }
 
 const teal = { shadow: "#227d77", body: "#2b9b8d", light: "#6ef1cb" };
@@ -1016,7 +1056,7 @@ function drawExplosion(tankIndex) {
     blastCloud(x, y, Math.max(2, glow - 8), "#fff3c4", 1);
   }
 }
-function drawFloodWorker(x, ground, direction, step, running, alarm) {
+function drawFloodWorker(x, ground, direction, step, running, alarm, cleaning = true) {
   const stride = Math.sin(step);
   const bob = running ? Math.round(Math.abs(stride) * 2) : 0;
   ctx.save();
@@ -1038,8 +1078,10 @@ function drawFloodWorker(x, ground, direction, step, running, alarm) {
   rect(2 + feet, -1, 5, 2, "#3f344c");
   const sweep = running ? 5 : 12 + stride * 5;
   const handle = running ? [[4, -14], [10, -4]] : [[6, -12], [sweep, -1]];
-  strokeRoutes([handle], "#ddba8c", 2);
-  rect(running ? 8 : sweep - 3, running ? -5 : -1, 7, 3, "#c29572");
+  if (cleaning) {
+    strokeRoutes([handle], "#ddba8c", 2);
+    rect(running ? 8 : sweep - 3, running ? -5 : -1, 7, 3, "#c29572");
+  }
   rect(4, -10, 4, 3, "#e7ac85");
   if (alarm && running) {
     rect(-3, -38, 7, 11, "#673646");
@@ -1355,6 +1397,40 @@ function drawTanker(x, load, palette, clock, moving) {
     rect(axle + Math.cos(angle) * 2, y - 2 + Math.sin(angle) * 2, 1, 1, "#f3c995");
   }
 }
+function drawWasteStation(yard, wasteFlow, palette) {
+  const x = 163;
+  const top = 47;
+  roundBox(x - 13, top + 2, 27, 34, 4, "#4b3748");
+  roundBox(x - 11, top + 3, 23, 30, 3, "#bb8058");
+  rect(x - 8, top + 5, 3, 25, "#e1a970");
+  rect(x + 7, top + 5, 3, 25, "#86564d");
+  rect(x - 12, top + 5, 25, 2, "#f0bb78");
+  rect(x - 12, top + 27, 25, 3, "#74505a");
+  roundBox(x - 4, top + 9, 9, 16, 2, "#4f3b49");
+  const fill = Math.round(12 * (yard.wasteVolume / (yard.wasteVolume + 30)));
+  if (fill > 0) {
+    rect(x - 2, top + 23 - fill, 5, fill, palette.body);
+    rect(x - 2, top + 23 - fill, 5, 1, palette.light);
+  }
+  for (let i = 0; wasteFlow > 0 && i < 4; i++) {
+    rect(x - 2 + i % 3, top - 8 + (yard.clock * 32 + i * 4) % 13, 2, 3, palette.light);
+  }
+
+  const handwheelAngle = yard.diverter * Math.PI * 1.5;
+  drawValve(240, 23, 1 - yard.diverter, false);
+  for (let i = 0; i < 4; i++) {
+    const angle = handwheelAngle + i * Math.PI / 2;
+    rect(240 + Math.cos(angle) * 5, 16 + Math.sin(angle) * 5, 2, 2, "#ffd595");
+  }
+  if (yard.worker > 0) {
+    const xWorker = 257 + (1 - yard.worker) * 142;
+    const running = yard.worker < 1;
+    drawFloodWorker(xWorker, 50, -1, yard.clock * 19, running, wasteFlow === 0 && yard.pendingWaste > 0, false);
+    if (!running) {
+      strokeRoutes([[[253, 39], [246, 32], [241 + Math.cos(handwheelAngle) * 4, 23 + Math.sin(handwheelAngle) * 4]]], "#e7ac85", 2);
+    }
+  }
+}
 function drawYard(palette) {
   let layer = backgrounds.get(yardCanvas);
   if (!layer) {
@@ -1368,25 +1444,30 @@ function drawYard(palette) {
   ctx = yardCanvas.getContext("2d");
   ctx.drawImage(layer, 0, 0);
   const yard = state.yard;
-  const flow = state.outcome === "lost" ? 0 : state.flow[5];
-  const loading = state.outcome === "lost" ? 0 : yard.loading;
-  drawWorkshop(flow, yard.clock);
-  const inlet = [[240, 0], [240, 17]];
-  const workshopLine = roundedRoute([[240, 17], [162, 17], [162, 51]]);
-  const storageLine = roundedRoute([[240, 17], [342, 17], [342, 35]]);
-  pipeShell([inlet, workshopLine, storageLine]);
-  pipeFlow(inlet, flow, 0, palette, false, yard.clock);
-  pipeFlow(workshopLine, flow * .2, 1, palette, false, yard.clock);
-  pipeFlow(storageLine, flow * .8, 2, palette, false, yard.clock);
+  const stopped = state.outcome === "lost";
+  const productFlow = stopped ? 0 : yard.productFlow;
+  const wasteFlow = stopped ? 0 : yard.wasteFlow;
+  const loading = stopped ? 0 : yard.loading;
+  const waste = { shadow: "#89535b", body: "#bd6055", light: "#ffad77" };
+  drawWorkshop(productFlow, yard.clock);
+  rect(250, 48, 153, 4, "#75525a");
+  rect(251, 48, 151, 1, "#c18c71");
+  const inlet = [[240, 0], [240, 23]];
+  const wasteLine = roundedRoute([[240, 23], [163, 23], [163, 43]]);
+  const storageLine = roundedRoute([[240, 23], [342, 23], [342, 35]]);
+  pipeShell([inlet, wasteLine, storageLine]);
+  pipeFlow(inlet, productFlow || wasteFlow, 0, wasteFlow ? waste : palette, false, yard.clock);
+  pipeFlow(wasteLine, wasteFlow, 1, waste, false, yard.clock);
+  pipeFlow(storageLine, productFlow, 2, palette, false, yard.clock);
   pipeFlange(240, 6);
-  pipeFlange(227, 17, false);
-  pipeFlange(253, 17, false);
-  pipeFlange(162, 44);
+  pipeFlange(225, 23, false);
+  pipeFlange(256, 23, false);
   pipeFlange(342, 29);
   pipe([[342, 58], [240, 58], [240, 67]], loading, 2, palette, false, yard.clock);
   pipeFlange(313, 58, false);
   pipeFlange(240, 66);
-  tank(316, 31, 52, 41, clamp(yard.stock / 46), [[342, flow * .8, palette]], false, 82, palette);
+  tank(316, 31, 52, 41, clamp(yard.stock / 46), [[342, productFlow, palette]], false, 82, palette);
+  drawWasteStation(yard, wasteFlow, waste);
   if (yard.phase === "arrive" || yard.phase === "load" || yard.phase === "depart") {
     drawTanker(yard.x, yard.load, palette, yard.clock, yard.phase !== "load");
   }
@@ -1412,7 +1493,7 @@ function tick(now) {
   const dt = Math.min((now - (lastFrame ?? now)) / 1000, 0.075);
   lastFrame = now;
   if (dt > 0 && !document.hidden) {
-    if (state.outcome === "won") advanceYard(dt, state.flow[5]);
+    if (state.outcome === "won") advanceYard(dt, 0, false);
     else simulate(dt);
     if (state.explosion) state.explosion.elapsed = Math.min(explosionDuration, state.explosion.elapsed + dt);
     if (now - lastPaint >= 40) {
