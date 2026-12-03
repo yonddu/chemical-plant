@@ -37,6 +37,7 @@ let ctx;
 let state;
 let selectedValve;
 let filterSwipe;
+let replacementDrag;
 let guideEnabled = false;
 let guideStep = 0;
 let guidedTarget = null;
@@ -49,6 +50,7 @@ function createBank() {
   })) };
 }
 function reset() {
+  cancelReplacementDrag();
   closeValvePanel();
   guideStep = 0;
   presentedStep = -1;
@@ -192,16 +194,17 @@ function updateConcentrationNotice(notice, volume, current, target, valve, range
 function isPassing(filter) {
   return filter.inlet && filter.outlet && filter.clog < 1;
 }
-function replaceFilter(bankIndex, index) {
+function replaceFilter(bankIndex, index, dropped = false) {
   if (state.outcome) return;
   const filter = state.banks[bankIndex].filters[index];
-  if (!state.replaceTool) {
-    tip("상단의 필터 교체 도구를 먼저 선택하세요.");
+  if (!dropped && !state.replaceTool) {
+    tip("오른쪽 가운데 필터 아이콘을 이 필터 위로 끌어다 놓으세요.");
   } else if (filter.inlet || filter.outlet) {
     tip("교체할 필터는 입구와 출구 밸브를 모두 닫아야 합니다.");
   } else if (filter.clog === 0) {
     tip("이 필터는 깨끗합니다.");
   } else {
+    state.replaceTool = false;
     filter.serviced ||= filter.clog >= 0.15;
     filter.clog = 0;
     filter.flash = state.time + 0.8;
@@ -232,14 +235,19 @@ function makeBankControls(root, bankIndex) {
         unit()[side] = value;
       }, true);
     }
+    filter.dataset.bankIndex = bankIndex;
+    filter.dataset.filterIndex = index;
+    const warning = document.createElement("span");
+    warning.className = "filter-warning";
+    warning.textContent = "교체 필요";
+    warning.hidden = true;
+    filter.append(warning);
     filter.addEventListener("click", () => replaceFilter(bankIndex, index));
-    return { id, inlet, outlet, filter };
+    return { id, inlet, outlet, filter, warning };
   });
   return {
     rows,
     count: root.querySelector(".bank-count"),
-    replacementNotice: root.querySelector(".filter-notice"),
-    replacementNoticeTitle: root.querySelector(".filter-notice-title"),
     canvas: scene.querySelector("canvas")
   };
 }
@@ -267,11 +275,62 @@ lesson.addEventListener("close", () => {
     guidedTarget.focus({ preventScroll: true });
   }
 });
-replacement.addEventListener("click", () => {
-  if (state.outcome) return;
+const replacementGhost = document.createElement("div");
+replacementGhost.className = "filter-ghost";
+replacementGhost.hidden = true;
+replacementGhost.setAttribute("aria-hidden", "true");
+replacementGhost.append(replacement.querySelector(".cartridge").cloneNode(true));
+document.body.append(replacementGhost);
+
+function positionReplacementDrag(event) {
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".filter-unit");
+  if (replacementDrag.target !== target) {
+    replacementDrag.target?.classList.remove("drop-target");
+    target?.classList.add("drop-target");
+    replacementDrag.target = target;
+  }
+  replacementGhost.style.transform = `translate(${event.clientX}px, ${event.clientY}px) translate(-50%, -50%)`;
+}
+function cancelReplacementDrag() {
+  if (!replacementDrag) return;
+  const { pointerId, target } = replacementDrag;
+  replacementDrag = undefined;
+  replacementGhost.hidden = true;
+  target?.classList.remove("drop-target");
+  document.body.classList.remove("filter-dragging");
+  if (replacement.hasPointerCapture(pointerId)) replacement.releasePointerCapture(pointerId);
+}
+replacement.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0 || state.outcome || replacementDrag) return;
+  event.preventDefault();
+  closeValvePanel();
+  replacementDrag = { pointerId: event.pointerId };
+  replacement.setPointerCapture(event.pointerId);
+  replacementGhost.hidden = false;
+  document.body.classList.add("filter-dragging");
+  positionReplacementDrag(event);
+});
+replacement.addEventListener("pointermove", (event) => {
+  if (replacementDrag?.pointerId === event.pointerId) positionReplacementDrag(event);
+});
+replacement.addEventListener("pointerup", (event) => {
+  if (replacementDrag?.pointerId !== event.pointerId) return;
+  positionReplacementDrag(event);
+  const target = replacementDrag.target;
+  cancelReplacementDrag();
+  if (target) replaceFilter(Number(target.dataset.bankIndex), Number(target.dataset.filterIndex), true);
+  else if (!state.outcome) tip("교체할 필터 본체 위에 아이콘을 놓으세요.");
+});
+for (const type of ["pointercancel", "lostpointercapture"]) {
+  replacement.addEventListener(type, (event) => {
+    if (replacementDrag?.pointerId === event.pointerId) cancelReplacementDrag();
+  });
+}
+replacement.addEventListener("click", (event) => {
+  if (event.detail !== 0 || state.outcome) return;
   closeValvePanel();
   state.replaceTool = !state.replaceTool;
-  if (state.replaceTool) tip("필요한 통기 라인을 확보하고, 양쪽 밸브를 닫은 필터를 누르세요.");
+  if (state.replaceTool) tip("앞뒤 밸브를 모두 닫은 필터에서 Enter를 누르세요.");
 });
 $("#help").addEventListener("click", () => { closeValvePanel(); instructions.showModal(); });
 $("#closeHelp").addEventListener("click", () => instructions.close());
@@ -303,6 +362,7 @@ function runBank(bank, opening, volume, capacity, dt) {
   return out;
 }
 function finish(outcome, cause) {
+  cancelReplacementDrag();
   state.outcome = outcome;
   state.cause = cause;
   state.replaceTool = false;
@@ -498,8 +558,7 @@ function guideForCurrentState() {
     { target: filterGuideRows[0].filter, title: "B1 막힘 상태 보기", hint: `막힘 ${pct(filter.clog)} · 15%가 되면 B1을 교체합니다. B1을 닫기 전에 B2나 B3 중 한 라인이 통기 중인지 확인하세요.`, done: () => filter.clog >= 0.15 || filter.serviced },
     filterGuideStep(0, "inlet", false, "사용 중인 B1 격리 · 입구"),
     filterGuideStep(0, "outlet", false, "사용 중인 B1 격리 · 출구"),
-    { target: replacement, title: "필터 교체 도구 선택", hint: "B1의 입구와 출구가 모두 닫혔습니다. 상단의 필터 교체 버튼을 누르세요.", done: () => state.replaceTool || filter.serviced },
-    { target: filterGuideRows[0].filter, title: "격리된 B1 교체", hint: "1층 B1 가운데 필터를 누르면 새 필터로 교체됩니다.", done: () => filter.serviced },
+    { target: filterGuideRows[0].filter, title: "격리된 B1 교체", hint: "오른쪽 가운데 필터 아이콘을 누른 채 1층 B1 필터 위로 끌어다 놓으세요.", done: () => filter.serviced },
     filterGuideStep(0, "inlet", true, "새 필터 B1 복귀 · 입구"),
     filterGuideStep(0, "outlet", true, "새 필터 B1 복귀 · 출구")
   ];
@@ -581,7 +640,6 @@ function updateUI() {
     const minimum = minimumPassingFilters[i];
     setText(view.count, `통기 ${active}/3 · 최소 ${minimum}개`);
     view.count.classList.toggle("alarm", active < minimum);
-    const dueFilters = [];
     bank.filters.forEach((filter, j) => {
       const row = view.rows[j];
       setText(row.inlet.firstElementChild, "입구 " + valveStatus(filter.inlet));
@@ -592,17 +650,11 @@ function updateUI() {
       const replacementDue = filter.clog >= filterReplacementThreshold;
       setText(row.filter.firstElementChild, `${row.id} · ${clogPercent}%`);
       row.filter.classList.toggle("replacement-due", replacementDue);
-      if (replacementDue) dueFilters.push(row.id);
+      row.warning.hidden = !replacementDue;
       row.filter.dataset.isolated = String(!filter.inlet && !filter.outlet);
       row.filter.classList.toggle("worn", filter.clog >= 0.35);
       row.filter.classList.toggle("replaced", filter.flash > state.time);
     });
-    if (view.replacementNotice) {
-      view.replacementNotice.hidden = Boolean(state.outcome) || dueFilters.length === 0;
-      if (!view.replacementNotice.hidden) {
-        setText(view.replacementNoticeTitle, `교체 필요 · ${dueFilters.join(", ")} 막힘 50% 이상`);
-      }
-    }
   });
   updateProductDisplay();
   const [prep, final] = state.banks;

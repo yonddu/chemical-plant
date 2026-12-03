@@ -232,10 +232,78 @@ dialog{background:#533d4f;border-color:#c19774}.primary{background:#f3c890;color
   font-size: .83rem;
   line-height: 1.45;
 }
-.filter-notice ol { margin: 4px 0 0; padding-inline-start: 1.3em; }
-.filter-notice li + li { margin-block-start: 2px; }
-.filter-unit.replacement-due span {
+.filter-unit.replacement-due span:first-child {
   color: #fff0c8;
   background: #6d3840;
   border-color: #ffbc76;
+}
+
+:root { --mono: "Galmuri11", ui-monospace, Consolas, monospace; }
+body, .pipe-label { font-family: "Galmuri11", system-ui, "Malgun Gothic", sans-serif; }
+
+.filter-tool, .filter-ghost {
+  position: fixed;
+  z-index: 18;
+  border: 2px solid #e2b47a;
+  background: #4b3549;
+  color: #ffdda3;
+  box-shadow: 0 0 0 1px #342438, inset 0 0 0 2px #684759, 2px 3px #342438;
+}
+.filter-tool {
+  top: 50%;
+  right: max(5px, env(safe-area-inset-right));
+  transform: translateY(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 6px 4px 5px;
+  font-size: .62rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.filter-tool .cartridge, .filter-ghost .cartridge {
+  display: block;
+  width: 21px;
+  height: 19px;
+  border-color: #f5c989;
+  background: repeating-linear-gradient(90deg,#62a497 0 2px,#274850 2px 4px);
+}
+.filter-ghost {
+  top: 0;
+  left: 0;
+  z-index: 19;
+  padding: 4px;
+  pointer-events: none;
+}
+.filter-dragging .filter-tool { cursor: grabbing; }
+.filter-dragging .manifold .filter-unit[data-isolated=true],
+.manifold .filter-unit.drop-target { border-color: #f9cf88; background: #ffca8133; }
+.manifold .filter-unit.drop-target[data-isolated=true] { border-color: #b5f2a4; background: #8edf9c4d; }
+.manifold .filter-unit .filter-warning {
+  right: calc(50% + max(11px,3.55cqw));
+  left: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #ffe0a4;
+  font-size: clamp(.53rem, 1.75cqw, .73rem);
+  text-shadow: 1px 1px #3e2736, -1px 1px #3e2736;
+}
+.filter-warning::after {
+  content: "!";
+  display: inline-grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+  margin-inline-start: 2px;
+  background: #b75d48;
+  color: #fff4bc;
+  text-shadow: none;
 }
